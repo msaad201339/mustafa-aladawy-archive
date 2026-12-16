@@ -45,7 +45,7 @@
 
 ### 1. استنساخ المستودع وتثبيت الحزم
 ```bash
-git clone https://github.com/<USERNAME>/mustafa-aladawy-archive.git
+git clone https://github.com/msaad201339/mustafa-aladawy-archive.git
 cd mustafa-aladawy-archive
 npm install
 ```
@@ -65,7 +65,13 @@ npm run dev
 # فحص الأنواع وبناء نسخة الإنتاج
 npm run lint
 npm run build
-npm start
+NODE_ENV=production npm start
+```
+
+### 4. النشر عبر Docker (اختياري)
+```bash
+docker build -t mustafa-aladawy-archive .
+docker run -p 3000:3000 -e GEMINI_API_KEY="YOUR_GEMINI_API_KEY" mustafa-aladawy-archive
 ```
 
 ---

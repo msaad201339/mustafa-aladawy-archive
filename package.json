@@ -1,7 +1,12 @@
 {
   "name": "mustafa-aladawy-archive",
   "private": true,
-  "version": "0.0.0",
+  "version": "1.0.0",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/msaad201339/mustafa-aladawy-archive.git"
+  },
   "type": "module",
   "scripts": {
     "dev": "tsx server.ts",
