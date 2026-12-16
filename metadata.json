@@ -1,0 +1,6 @@
+{
+  "name": "أرشيف الشيخ مصطفى العدوي",
+  "description": "منصة الفهرسة العلمية والبحث الصوتي واستخراج الفتاوى من فيديوهات ومحاضرات ومقاطع فضيلة الشيخ مصطفى العدوي",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
