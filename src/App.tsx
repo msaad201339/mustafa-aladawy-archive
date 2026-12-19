@@ -43,6 +43,7 @@ import {
 } from './components/BooksCatalogSection';
 import { OfficialSeriesExplorer } from './components/OfficialSeriesExplorer';
 import { PersistentAudioDock } from './components/PersistentAudioDock';
+import { ScholarAssistantDrawer } from './components/ScholarAssistantDrawer';
 
 type IndexViewMode = 'segments' | 'media' | 'live';
 type CategoryFilter = 'الكل' | ScholarlyCategory;
@@ -67,6 +68,7 @@ export default function App() {
   const [showSavedOnly, setShowSavedOnly] = useState(false);
   const [showAllBooksCatalog, setShowAllBooksCatalog] = useState(false);
   const [isCuratedSeriesOpen, setIsCuratedSeriesOpen] = useState(true);
+  const [isAssistantOpen, setIsAssistantOpen] = useState(false);
 
   const [voiceTriggerCount, setVoiceTriggerCount] = useState(0);
 
@@ -620,6 +622,7 @@ export default function App() {
         activeSection={activeNavSection}
         onSelectSection={handleSelectNavSection}
         onTriggerVoiceSearch={handleTriggerVoiceSearch}
+        onOpenAssistant={() => setIsAssistantOpen(true)}
       />
 
       {/* Mobile Quick Section Bar (non-sticky so mobile sticky height stays minimal) */}
@@ -1813,6 +1816,31 @@ export default function App() {
           setActivePlayer({ media, segmentId, mode: 'audio' })
         }
         onClose={bgAudio.stopAudio}
+      />
+
+      <ScholarAssistantDrawer
+        isOpen={isAssistantOpen}
+        onOpen={() => setIsAssistantOpen(true)}
+        onClose={() => setIsAssistantOpen(false)}
+        hasAudioDock={Boolean(bgAudio.activeTrack)}
+        onOpenSegment={(mediaId, segmentId, mode) => {
+          const media = ARCHIVE_MEDIA.find((m) => m.id === mediaId);
+          if (!media) return;
+          setIsAssistantOpen(false);
+          if (mode === 'audio') {
+            handlePlayAudioDirect(media, segmentId);
+          } else {
+            setActivePlayer({ media, segmentId, mode: 'video' });
+          }
+        }}
+        onPlayYouTubeVideo={(video, mode) => {
+          setIsAssistantOpen(false);
+          handlePlayYouTubeVideo(video, mode);
+        }}
+        onPlayLiveItem={(item, mode) => {
+          setIsAssistantOpen(false);
+          void handleResolveAndPlayLiveItem(item, mode);
+        }}
       />
 
       {activeTextFatwa && (

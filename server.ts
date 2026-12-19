@@ -2506,6 +2506,248 @@ ${JSON.stringify(indexSlice)}
   }
 });
 
+app.post('/api/assistant/chat', async (req, res) => {
+  try {
+    const { message, history } = req.body as {
+      message?: string;
+      history?: Array<{ role?: string; text?: string }>;
+    };
+
+    const trimmedMessage = (message || '').trim().slice(0, 1200);
+    if (!trimmedMessage) {
+      res.status(400).json({ error: 'يرجى كتابة سؤالك أو رسالتك أولاً.' });
+      return;
+    }
+
+    // Gather live & local archive context in parallel for grounded responses
+    const tokens = extractSearchTokensServer(trimmedMessage);
+    const localMatches = ARCHIVE_MEDIA.flatMap((media) =>
+      media.segments.map((seg) => {
+        const hay = normalizeArabicServer(
+          `${media.title} ${media.series} ${media.category} ${seg.topic} ${seg.fatwaQuestion} ${seg.fatwaAnswer} ${seg.evidence} ${seg.tags.join(' ')}`
+        );
+        let score = 0;
+        for (const tok of tokens) {
+          if (hay.includes(tok)) score += 2;
+        }
+        return { media, seg, score };
+      })
+    )
+      .filter((x) => x.score > 0)
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 4);
+
+    const [rawSiteItems, ytChannelVideos, matchedBooks] = await Promise.all([
+      searchOfficialSite(trimmedMessage, 'all', 3, 1800).catch(() => []),
+      searchYouTubeChannels(trimmedMessage, 'all', 1800).catch(() => []),
+      rankMatchingBooksFromCatalog(trimmedMessage, 3).catch(() => []),
+    ]);
+
+    const sources: Array<{
+      id: string;
+      kind: 'segment' | 'video' | 'site' | 'book';
+      title: string;
+      subtitle: string;
+      url: string;
+      mediaId?: string;
+      segmentId?: string;
+      startTime?: string;
+      youtubeId?: string;
+      channelName?: string;
+      channelHandle?: string;
+      lengthText?: string;
+      siteItem?: {
+        id: number;
+        kind: 'fatwa' | 'video' | 'book';
+        title: string;
+        link: string;
+        date: string;
+        youtubeId?: string | null;
+        pdfUrl?: string | null;
+        audioUrl?: string | null;
+      };
+      pdfUrl?: string | null;
+    }> = [];
+
+    for (const { media, seg } of localMatches) {
+      sources.push({
+        id: `seg-${seg.id}`,
+        kind: 'segment',
+        title: seg.topic,
+        subtitle: `${media.series} · الدقيقة ${seg.startTime}`,
+        url: media.sourceUrl,
+        mediaId: media.id,
+        segmentId: seg.id,
+        startTime: seg.startTime,
+        youtubeId: seg.youtubeId || media.youtubeId,
+      });
+    }
+
+    for (const vid of ytChannelVideos.slice(0, 3)) {
+      sources.push({
+        id: `yt-${vid.videoId}`,
+        kind: 'video',
+        title: vid.title,
+        subtitle: `${vid.channelName}${vid.lengthText ? ` · ${vid.lengthText}` : ''}`,
+        url: `https://www.youtube.com/watch?v=${vid.videoId}`,
+        youtubeId: vid.videoId,
+        channelName: vid.channelName,
+        channelHandle: vid.channelHandle,
+        lengthText: vid.lengthText,
+      });
+    }
+
+    for (const item of rawSiteItems.filter((i) => i.kind !== 'book').slice(0, 2)) {
+      sources.push({
+        id: `site-${item.id}`,
+        kind: 'site',
+        title: item.title,
+        subtitle: `${item.kind === 'video' ? 'فيديو من الموقع الرسمي' : 'فتوى من الموقع الرسمي'} · ${item.date}`,
+        url: item.link,
+        siteItem: item,
+      });
+    }
+
+    for (const book of matchedBooks.slice(0, 2)) {
+      sources.push({
+        id: `book-${book.id}`,
+        kind: 'book',
+        title: book.title,
+        subtitle: `كتاب من مؤلفات الشيخ · ${book.date}`,
+        url: `/api/archive/book-pdf-redirect?url=${encodeURIComponent(book.link)}`,
+      });
+    }
+
+    // Fail honestly if GEMINI_API_KEY is missing (per API error handling guidelines)
+    getGeminiApiKey();
+
+    const contextLines: string[] = [];
+    if (localMatches.length > 0) {
+      contextLines.push('### مقاطع فتاوى ودروس مفهرسة بدقة زمنية:');
+      for (const { media, seg } of localMatches) {
+        contextLines.push(
+          `- [${seg.topic}] (${media.title} - الدقيقة ${seg.startTime}): السؤال: ${seg.fatwaQuestion} | الجواب: ${seg.fatwaAnswer} | الدليل: ${seg.evidence}`
+        );
+      }
+    }
+    if (ytChannelVideos.length > 0) {
+      contextLines.push('### فيديوهات مطابقة من قنوات الشيخ الرسمية على يوتيوب:');
+      for (const v of ytChannelVideos.slice(0, 4)) {
+        contextLines.push(`- ${v.title} (${v.channelName})`);
+      }
+    }
+    if (rawSiteItems.length > 0) {
+      contextLines.push('### مواد مطابقة من الموقع الرسمي mostafaaladwy.com:');
+      for (const i of rawSiteItems.slice(0, 3)) {
+        contextLines.push(`- ${i.title} (${i.kind === 'video' ? 'فيديو' : i.kind === 'book' ? 'كتاب' : 'فتوى'})`);
+      }
+    }
+    if (matchedBooks.length > 0) {
+      contextLines.push('### كتب مطابقة من فهرس المؤلفات (316 كتاباً):');
+      for (const b of matchedBooks.slice(0, 3)) {
+        contextLines.push(`- ${b.title}`);
+      }
+    }
+
+    const systemInstruction = `أنت المساعد العلمي التفاعلي لمنصة «أرشيف الشيخ مصطفى العدوي».
+مهمتك مساعدة المستخدم في الحوار العلمي والبحث داخل دروس وفتاوى ومؤلفات وقنوات فضيلة الشيخ مصطفى العدوي حفظه الله.
+قواعد الإجابة:
+1. أجب بلغة عربية فصيحة، مهذبة، واضحة ومختصرة ومنظمة.
+2. اعتمد أولاً على المصادر المرفقة من الأرشيف واذكر عنوان الدرس أو الكتاب أو الدقيقة عند توفرها، ولا تنسب للشيخ قولاً لم يرد في المصادر المرفقة؛ وإن كان السؤال عاماً ولم يوجد نص مباشر له في المرفقات، وضّح ذلك بأمانة وقدّم توجيهاً علمياً موجزاً ينفع الباحث مع نصيحة الرجوع للمصدر الرسمي أو سؤال أهل العلم المختصين في النوازل الخاصة.
+3. وجّه المستخدم بوضوح للاستفادة من بطاقات المصادر الظاهرة أسفل ردك لتشغيل الفيديو أو الاستماع في وضع السكون أو فتح الكتاب.
+4. لا تستخدم وسوم Markdown معقدة أو جداول؛ اكتفِ بفقرات واضحة أو نقاط موجزة.`;
+
+    const safeHistory = Array.isArray(history)
+      ? history
+          .filter(
+            (h): h is { role: 'user' | 'assistant'; text: string } =>
+              (h?.role === 'user' || h?.role === 'assistant') &&
+              typeof h?.text === 'string' &&
+              h.text.trim().length > 0
+          )
+          .slice(-8)
+      : [];
+
+    const userPromptWithContext =
+      contextLines.length > 0
+        ? `سؤال المستخدم: ${trimmedMessage}\n\nالمصادر المستخرجة تلقائياً من أرشيف الشيخ:\n${contextLines.join('\n')}`
+        : `سؤال المستخدم: ${trimmedMessage}\n\n(لم تُعثر على مقاطع مطابقة مباشرة بهذه الكلمات في الفهرس السريع، أجب بإيجاز وأمانة واقترح كلمات بحث أدق.)`;
+
+    const inputSteps = [
+      ...safeHistory.map((turn) =>
+        turn.role === 'user'
+          ? {
+              type: 'user_input' as const,
+              content: [{ type: 'text' as const, text: turn.text.slice(0, 1000) }],
+            }
+          : {
+              type: 'model_output' as const,
+              content: [{ type: 'text' as const, text: turn.text.slice(0, 1400) }],
+            }
+      ),
+      {
+        type: 'user_input' as const,
+        content: [{ type: 'text' as const, text: userPromptWithContext }],
+      },
+    ];
+
+    const interaction = await withTimeout(
+      ai.interactions.create({
+        model: 'gemini-helium',
+        input: inputSteps,
+        system_instruction: systemInstruction,
+        generation_config: { thinking_level: 'low' },
+        store: false,
+      }),
+      20_000,
+      null
+    );
+
+    if (!interaction?.output_text?.trim()) {
+      res.status(504).json({
+        error: 'استغرق المساعد الذكي وقتاً أطول من المعتاد. يرجى إعادة المحاولة.',
+        sources,
+      });
+      return;
+    }
+
+    const replyText = interaction.output_text.trim();
+    const suggestedFollowUps =
+      localMatches.length > 0
+        ? [
+            `هل هناك دليل أو حديث آخر حول «${localMatches[0].seg.topic.slice(0, 42)}»؟`,
+            'اقترح لي دروساً أو كتباً مرتبطة بهذا الموضوع',
+            'لخّص لي الإجابة في نقاط سريعة',
+          ]
+        : [
+            'ما أبرز السلاسل العلمية في الفقه والتفسير؟',
+            'أبحث عن فتاوى الطهارة والصلاة',
+            'ما أهم كتب الشيخ مصطفى العدوي؟',
+          ];
+
+    res.json({
+      reply: replyText,
+      sources: sources.slice(0, 6),
+      suggestedFollowUps,
+    });
+  } catch (err: unknown) {
+    console.error('Assistant chat error:', err);
+    const rawMsg = err instanceof Error ? err.message : String(err);
+    let userMessage = 'تعذر الاتصال بالمساعد الذكي حالياً. يرجى المحاولة مرة أخرى.';
+    let statusCode = 500;
+    if (/GEMINI_API_KEY|API_KEY_INVALID|403|PERMISSION_DENIED/i.test(rawMsg)) {
+      userMessage =
+        'خدمة المساعد الذكي غير مفعّلة بمفتاح صالح في إعدادات الخادم حالياً. يرجى التحقق من مفتاح API في الإعدادات.';
+      statusCode = 503;
+    } else if (/429|RESOURCE_EXHAUSTED|quota|rate/i.test(rawMsg)) {
+      userMessage =
+        'تم تجاوز الحد المؤقت لطلبات المساعد الذكي. يرجى الانتظار قليلاً ثم إعادة المحاولة.';
+      statusCode = 429;
+    }
+    res.status(statusCode).json({ error: userMessage });
+  }
+});
+
 app.post('/api/fatwa/speak', async (req, res) => {
   try {
     getGeminiApiKey();

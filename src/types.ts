@@ -161,3 +161,36 @@ export interface YouTubePlaylistVideo {
 }
 
 export type MediaTypeFilter = 'الكل' | MediaType;
+
+export interface AssistantSource {
+  id: string;
+  kind: 'segment' | 'video' | 'site' | 'book';
+  title: string;
+  subtitle: string;
+  url: string;
+  mediaId?: string;
+  segmentId?: string;
+  startTime?: string;
+  youtubeId?: string;
+  channelName?: string;
+  channelHandle?: string;
+  lengthText?: string;
+  siteItem?: LiveSiteResult;
+  pdfUrl?: string | null;
+}
+
+export interface AssistantMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  text: string;
+  sources?: AssistantSource[];
+  suggestedFollowUps?: string[];
+  error?: boolean;
+  timestamp: number;
+}
+
+export interface AssistantChatResponse {
+  reply: string;
+  sources: AssistantSource[];
+  suggestedFollowUps: string[];
+}
